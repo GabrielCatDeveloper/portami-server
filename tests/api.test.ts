@@ -1,14 +1,17 @@
 import { assertEquals, assertExists } from '@std/assert';
 import { createApp } from '../main.ts';
-import { getKv } from '../db.ts';
+import { resetStore, getStore } from '../db.ts';
 import { resetStartedAt } from '../status.ts';
 
 async function setup() {
-  // Wipe the DB so tests are isolated
-  const kv = await getKv();
-  for await (const entry of kv.list({ prefix: [] })) await kv.delete(entry.key);
+  // Force in-memory store for tests so they don't need Deno KV
+  Deno.env.set('PORTAMI_STORE', 'memory');
+  resetStore();
   // Reset the warmup timer so tests don't see 'stopped' for 10s
   resetStartedAt();
+  // Verify the memory store is fresh
+  const s = getStore();
+  assertEquals(await s.listRoutes().then((r) => r.length), 0);
   return createApp();
 }
 

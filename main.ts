@@ -5,7 +5,7 @@
 
 import { Hono } from 'hono';
 import {
-  getKv, listRoutes, getRoute, putRoute,
+  listRoutes, getRoute, putRoute,
   createTrip, getTrip, updateTrip, listActiveTrips,
   listProposals, getProposal, putProposal, updateProposal,
   addDetour,
@@ -26,7 +26,6 @@ export function createApp(): Hono {
 
   // ===== Health =====
   app.get('/health', async (c) => {
-    const kv = await getKv();
     const routes = await listRoutes();
     const trips = await listActiveTrips();
     const proposals = await listProposals();

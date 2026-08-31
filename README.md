@@ -46,7 +46,7 @@ Cuando el server lleva más de unos minutos `stopped`, la app entra en **modo of
 Requisitos: [Deno 2.x](https://deno.com).
 
 ```bash
-deno task start               # http://localhost:8000
+deno task start               # http://localhost:8000 (intenta KV, fallback a memoria)
 deno task dev                 # con --watch
 deno task test                # tests
 ```
@@ -56,35 +56,72 @@ Variables de entorno:
 | Var                          | Default            | Significado                          |
 | ---------------------------- | ------------------ | ------------------------------------ |
 | `PORT`                       | `8000`             | Puerto HTTP                          |
-| `PORTAMI_KV_PATH`            | `./data/portami.db` | Path de la DB Deno KV               |
+| `PORTAMI_STORE`              | auto              | `kv` / `memory`. `auto` prueba KV primero y hace fallback a memoria si no está disponible. |
+| `PORTAMI_KV_PATH`            | `./data/portami.db` | Path de la DB Deno KV (solo si KV está disponible) |
 | `PORTAMI_SATURATION_INFLIGHT`| `200`              | Umbral para marcar saturated         |
 | `PORTAMI_SATURATION_P95`     | `1500`             | Umbral de latencia p95 (ms)          |
+| `PORTAMI_WARMUP_MS`          | `10000`            | Periodo de gracia al arrancar durante el que `/health` reporta `stopped` |
 
 ## Estructura
 
 ```
 .
-├── ROADMAP.md          # hoja de ruta del proyecto
-├── README.md           # este archivo
-├── deno.json           # tasks + imports
-├── main.ts             # entrypoint: Hono app + seed
-├── server.ts           # (opcional) factory createApp() para tests
-├── types.ts            # tipos compartidos con la app
-├── status.ts           # máquina de estados del servidor
-├── db.ts               # wrapper Deno KV
-├── seed.ts             # datos iniciales
-├── ws.ts               # suscripciones WebSocket para live tracking
+├── ROADMAP.md             # hoja de ruta del proyecto
+├── README.md              # este archivo
+├── deno.json              # tasks + imports
+├── main.ts                # entrypoint: Hono app + seed
+├── types.ts               # tipos compartidos con la app
+├── status.ts              # máquina de estados del servidor
+├── db.ts                  # Store interface + KvStore + MemoryStore
+├── seed.ts                # datos iniciales
+├── ws.ts                  # suscripciones WebSocket para live tracking
 ├── tests/
-│   └── api.test.ts
-└── data/               # SQLite-equivalente (KV), gitignored
+│   ├── api.test.ts        # tests de endpoints REST
+│   └── memory-store.test.ts
+└── data/                  # SQLite-equivalente (KV), gitignored
 ```
 
-## Despliegue
+## Persistencia: KV o memoria
 
-Pendiente de definir en el roadmap. Opciones:
-- [Deno Deploy](https://deno.com/deploy) (gratis hasta cierto uso)
-- Docker en cualquier VPS
-- Bare metal con `systemd`
+`db.ts` define un interface `Store` con dos implementaciones:
+
+- **`KvStore`** — usa Deno KV. Persiste entre reinicios. En Deno Deploy requiere **adjuntar manualmente una base de datos KV** en el dashboard del proyecto (Settings → KV → Create new database → enlazarla al proyecto).
+- **`MemoryStore`** — todo en RAM. Funciona **siempre**, sin configuración. Pierde los datos al reiniciar el proceso.
+
+El factory `getStore()` intenta KV primero. Si `Deno.openKv()` lanza (porque no hay KV attached en Deno Deploy, por ejemplo), loguea un warning y hace fallback transparente a memoria.
+
+```bash
+# Default: intenta KV, fallback a memoria
+deno task start
+
+# Forzar memoria explícitamente
+PORTAMI_STORE=memory deno task start
+
+# Forzar KV (falla si no hay)
+PORTAMI_STORE=kv deno task start
+```
+
+**Recomendación para Deno Deploy**:
+1. Empieza sin KV (la app funciona con la advertencia).
+2. Cuando necesites persistencia entre reinicios, adjunta una KV en el dashboard.
+
+## Despliegue en Deno Deploy
+
+1. **Crear proyecto**: en https://dash.deno.com → New Project → elige este repo (`portami-server`) y la rama `main`.
+2. **Entry point**: `main.ts` (lo detecta solo).
+3. **Modo KV**: por defecto, el servidor intenta abrir KV. En Deno Deploy esto **falla si no hay KV attached** — la app sigue funcionando porque cae a memoria.
+4. **Adjuntar KV** (opcional, para persistencia):
+   - Dashboard del proyecto → **Settings → KV Databases**.
+   - "Create new database", nómbrala `portami-kv`.
+   - Una vez creada, queda automáticamente attached.
+   - Redeploy. Ahora `[store] Deno KV ready` en los logs.
+5. **Variables de entorno** (opcional, en Settings → Environment Variables):
+   - `PORTAMI_SATURATION_INFLIGHT` — umbral para `saturated` (default 200).
+   - `PORTAMI_SATURATION_P95` — umbral de latencia p95 en ms (default 1500).
+   - `PORTAMI_WARMUP_MS` — periodo de gracia al arrancar (default 10000).
+6. **Dominio**: Deno Deploy te asigna un subdominio `https://portami-server-<hash>.deno.dev`. Opcionalmente puedes añadir un dominio custom.
+
+Una vez desplegado, la app portami se conecta a la URL que le indiques.
 
 ## Licencia
 
