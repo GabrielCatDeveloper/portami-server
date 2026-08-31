@@ -4,6 +4,7 @@
 // portami app). Keep them in sync when adding new ones.
 
 import { Hono } from 'hono';
+import { cors } from 'hono/cors';
 import {
   initStore,
   listRoutes, getRoute, putRoute,
@@ -19,8 +20,60 @@ import { planJourney } from './journey.ts';
 import { currentStatus, getStartedAt, getManualStatus, beginRequest, endRequest, setManualStatus, resetStartedAt, metricsSnapshot } from './status.ts';
 import { broadcastSample, broadcastTripEnded, handleConnection } from './ws.ts';
 
+/**
+ * Headers the PWA sends on signed requests. Exposed here so the
+ * CORS preflight allows them; `cors()` only allows a fixed set by
+ * default.
+ */
+const CORS_ALLOWED_HEADERS = [
+  'Content-Type',
+  'X-Portami-Pub',
+  'X-Portami-Nonce',
+  'X-Portami-Ts',
+  'X-Portami-Sig',
+];
+
+/**
+ * Resolve the allow-list of CORS origins from env + defaults.
+ * Called per createApp() so tests can flip CORS_ORIGINS between cases.
+ */
+function resolveCorsOrigins(): string[] {
+  const DEFAULT_CORS_ORIGINS = [
+    'https://gabrielcatdeveloper.github.io',
+    'http://localhost:5173',
+    'http://localhost:4173',
+    'http://127.0.0.1:5173',
+    'http://127.0.0.1:4173',
+  ];
+  const fromEnv = (Deno.env.get('CORS_ORIGINS') ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  return fromEnv.length > 0 ? fromEnv : DEFAULT_CORS_ORIGINS;
+}
+
 export function createApp(): Hono {
   const app = new Hono();
+  const corsOrigins = resolveCorsOrigins();
+
+  // CORS must be the very first middleware so it runs before every
+  // route, including the OPTIONS preflight that browsers send for
+  // non-simple requests (POST/PUT with custom headers or JSON bodies).
+  //
+  // Allowed origins are configurable per-deploy via CORS_ORIGINS.
+  // Defaults include the GitHub Pages deployment
+  // (gabrielcatdeveloper.github.io) and common dev hosts. `*` is
+  // intentionally NOT used because (a) the app sends signed envelopes
+  // with the user's pubkey in headers — we want every request
+  // attributable to a known origin — and (b) credentials could be
+  // added later without re-architecting.
+  app.use('*', cors({
+    origin: (origin) => (origin && corsOrigins.includes(origin) ? origin : corsOrigins[0]),
+    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowHeaders: CORS_ALLOWED_HEADERS,
+    maxAge: 86400,
+    credentials: false,
+  }));
 
   app.use('*', async (_c, next) => {
     const t = beginRequest();
