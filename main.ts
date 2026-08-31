@@ -187,27 +187,32 @@ export function createApp(): Hono {
     const routeId = c.req.param('id');
     const all = await listActiveTrips();
     const filtered = all.filter((t) => t.routeId === routeId && t.lastSample);
+    const route = await getRoute(routeId);
     return c.json({
-      buses: filtered.map((t) => ({
+      buses: await Promise.all(filtered.map(async (t) => ({
         tripId: t.id,
         anonId: t.anonId,
         startedAt: t.startedAt,
         position: t.lastSample,
-      })),
+        vehicleKind: (route?.vehicleKind) ?? undefined,
+      }))),
     });
   });
 
   app.get('/api/active-buses', async (c) => {
     const all = await listActiveTrips();
-    return c.json({
-      buses: all.filter((t) => t.lastSample).map((t) => ({
+    const enriched = await Promise.all(all.filter((t) => t.lastSample).map(async (t) => {
+      const route = await getRoute(t.routeId);
+      return {
         tripId: t.id,
         routeId: t.routeId,
         anonId: t.anonId,
         startedAt: t.startedAt,
         position: t.lastSample,
-      })),
-    });
+        vehicleKind: route?.vehicleKind ?? undefined,
+      };
+    }));
+    return c.json({ buses: enriched });
   });
 
   // ===== Detours =====
