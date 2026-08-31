@@ -1,0 +1,14 @@
+# Build artifacts
+data/
+*.db
+
+# Deno
+.deno/
+
+# Editor
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
