@@ -11,6 +11,7 @@ import {
   listProposals, getProposal, putProposal, updateProposal,
   addDetour,
   addIncident, listIncidents, resolveIncident,
+  addBusReport, listBusReports, updateRouteStopRequest,
 } from './db.ts';
 import { seedRoutes } from './seed.ts';
 import type { Route, RouteEditProposal, GPSSample } from './types.ts';
@@ -270,6 +271,49 @@ export function createApp(): Hono {
     const body = await c.req.json().catch(() => ({})) as { by?: string };
     await resolveIncident(id, body.by ?? 'unknown');
     return c.json({ ok: true });
+  });
+
+  // ===== Stop request (collaborative) =====
+  // GET /api/routes/:id — stopRequest is already returned as part of the route.
+  app.put('/api/routes/:id/stop-request', async (c) => {
+    const id = c.req.param('id');
+    const body = await c.req.json() as Route['stopRequest'];
+    const updated = await updateRouteStopRequest(id, body);
+    if (!updated) return c.text('not found', 404);
+    return c.json({ ok: true, stopRequest: updated.stopRequest });
+  });
+
+  // ===== Bus reports (per-route observations) =====
+  app.get('/api/routes/:id/bus-reports', async (c) => {
+    const id = c.req.param('id');
+    const url = new URL(c.req.url);
+    const limit = parseInt(url.searchParams.get('limit') ?? '20', 10);
+    const list = await listBusReports(id, limit);
+    return c.json({ reports: list });
+  });
+
+  app.post('/api/routes/:id/bus-reports', async (c) => {
+    const id = c.req.param('id');
+    const body = await c.req.json() as {
+      plate: string;
+      hasStopButton?: boolean;
+      buttonPhotoUrl?: string;
+      notes?: string;
+      reportedBy: string;
+    };
+    if (!body.plate?.trim()) return c.text('plate required', 400);
+    const rid = `br-${crypto.randomUUID().slice(0, 8)}`;
+    await addBusReport({
+      id: rid,
+      routeId: id,
+      plate: body.plate.trim(),
+      observedAt: Date.now(),
+      hasStopButton: body.hasStopButton,
+      buttonPhotoUrl: body.buttonPhotoUrl,
+      notes: body.notes,
+      reportedBy: body.reportedBy,
+    });
+    return c.json({ id: rid }, 201);
   });
 
   return app;

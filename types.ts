@@ -17,6 +17,14 @@ export type Schedule = {
 
 export type VehicleKind = 'bus' | 'train' | 'tram' | 'metro' | 'other';
 
+export type StopRequestInfo = {
+  type: 'button' | 'shout' | 'app' | 'other' | 'unknown';
+  notes?: string;
+  buttonPhotoUrl?: string;
+  confirmations?: number;
+  updatedAt?: number;
+};
+
 export type Route = {
   id: string;
   name: string;
@@ -30,6 +38,18 @@ export type Route = {
   schedules?: Schedule[];
   operator?: string;
   direction?: string;
+  stopRequest?: StopRequestInfo;
+};
+
+export type BusReport = {
+  id: string;
+  routeId: string;
+  plate: string;
+  observedAt: number;
+  hasStopButton?: boolean;
+  buttonPhotoUrl?: string;
+  notes?: string;
+  reportedBy: string;
 };
 
 export type IncidentKind = 'cancellation' | 'delay' | 'diversion' | 'other';

@@ -14,12 +14,13 @@
 // All subsequent calls go through `getStore()`, which is sync once
 // `initStore()` has resolved.
 
-import type { Route, RouteEditProposal, Trip, Detour, Incident } from './types.ts';
+import type { Route, RouteEditProposal, Trip, Detour, Incident, BusReport } from './types.ts';
 
 export type Store = {
   listRoutes(): Promise<Route[]>;
   getRoute(id: string): Promise<Route | null>;
   putRoute(route: Route): Promise<void>;
+  updateRouteStopRequest(id: string, info: Route['stopRequest']): Promise<Route | null>;
 
   createTrip(trip: Trip): Promise<void>;
   getTrip(id: string): Promise<Trip | null>;
@@ -36,6 +37,9 @@ export type Store = {
   addIncident(incident: Incident): Promise<void>;
   listIncidents(routeId?: string): Promise<Incident[]>;
   resolveIncident(id: string, by: string): Promise<void>;
+
+  addBusReport(report: BusReport): Promise<void>;
+  listBusReports(routeId: string, limit?: number): Promise<BusReport[]>;
 };
 
 // ===== Deno KV backend =====
@@ -53,6 +57,13 @@ class KvStore implements Store {
   }
   async putRoute(route: Route) {
     await this.kv.set(['route', route.id], route);
+  }
+  async updateRouteStopRequest(id: string, info: Route['stopRequest']): Promise<Route | null> {
+    const cur = await this.kv.get<Route>(['route', id]);
+    if (!cur.value) return null;
+    const next: Route = { ...cur.value, stopRequest: { ...(info ?? {}), updatedAt: Date.now() } as any };
+    await this.kv.set(['route', id], next);
+    return next;
   }
 
   async createTrip(trip: Trip) {
@@ -127,6 +138,18 @@ class KvStore implements Store {
       .set(['incident_by_route', next.routeId, id], next)
       .commit();
   }
+
+  async addBusReport(report: BusReport) {
+    await this.kv.atomic()
+      .set(['busReport', report.id], report)
+      .set(['busReport_by_route', report.routeId, report.id], report)
+      .commit();
+  }
+  async listBusReports(routeId: string, limit = 20): Promise<BusReport[]> {
+    const out: BusReport[] = [];
+    for await (const e of this.kv.list<BusReport>({ prefix: ['busReport_by_route', routeId] })) out.push(e.value);
+    return out.sort((a, b) => b.observedAt - a.observedAt).slice(0, limit);
+  }
 }
 
 // ===== In-memory backend =====
@@ -139,6 +162,8 @@ class MemoryStore implements Store {
   private detours = new Map<string, Detour>();
   private incidents = new Map<string, Incident>();
   private incidentsByRoute = new Map<string, Set<string>>();
+  private busReports = new Map<string, BusReport>();
+  private busReportsByRoute = new Map<string, Set<string>>();
 
   async listRoutes(): Promise<Route[]> {
     return [...this.routes.values()];
@@ -148,6 +173,16 @@ class MemoryStore implements Store {
   }
   async putRoute(route: Route): Promise<void> {
     this.routes.set(route.id, route);
+  }
+  async updateRouteStopRequest(id: string, info: Route['stopRequest']): Promise<Route | null> {
+    const cur = this.routes.get(id);
+    if (!cur) return null;
+    const next: Route = {
+      ...cur,
+      stopRequest: { ...(info ?? {}), updatedAt: Date.now() } as any,
+    };
+    this.routes.set(id, next);
+    return next;
   }
 
   async createTrip(trip: Trip): Promise<void> {
@@ -218,6 +253,19 @@ class MemoryStore implements Store {
       resolvedBy: by,
       resolvedAt: Date.now(),
     });
+  }
+
+  async addBusReport(report: BusReport): Promise<void> {
+    this.busReports.set(report.id, report);
+    if (!this.busReportsByRoute.has(report.routeId)) {
+      this.busReportsByRoute.set(report.routeId, new Set());
+    }
+    this.busReportsByRoute.get(report.routeId)!.add(report.id);
+  }
+  async listBusReports(routeId: string, limit = 20): Promise<BusReport[]> {
+    const ids = this.busReportsByRoute.get(routeId) ?? new Set();
+    const all = [...ids].map((id) => this.busReports.get(id)!).filter(Boolean);
+    return all.sort((a, b) => b.observedAt - a.observedAt).slice(0, limit);
   }
 }
 
@@ -305,3 +353,7 @@ export const addDetour = (d: Detour) => getStore().addDetour(d);
 export const addIncident = (i: Incident) => getStore().addIncident(i);
 export const listIncidents = (routeId?: string) => getStore().listIncidents(routeId);
 export const resolveIncident = (id: string, by: string) => getStore().resolveIncident(id, by);
+
+export const addBusReport = (r: BusReport) => getStore().addBusReport(r);
+export const listBusReports = (routeId: string, limit?: number) => getStore().listBusReports(routeId, limit);
+export const updateRouteStopRequest = (id: string, info: Route['stopRequest']) => getStore().updateRouteStopRequest(id, info);
