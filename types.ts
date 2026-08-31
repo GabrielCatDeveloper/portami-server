@@ -118,6 +118,61 @@ export type Detour = {
   reporter: string;
 };
 
+// ============================================================
+// Journey planning (A → B)
+// ============================================================
+
+export type JourneyStep =
+  | {
+      kind: 'walk';
+      from: LatLng;
+      to: LatLng;
+      distanceM: number;
+      durationS: number;
+    }
+  | {
+      kind: 'ride';
+      routeId: string;
+      routeName: string;
+      vehicleKind?: 'bus' | 'train' | 'tram' | 'metro' | 'other';
+      fromStopId: string;
+      fromStopName: string;
+      toStopId: string;
+      toStopName: string;
+      rideDistanceM: number;
+      nextDepartureUtc?: number;
+    };
+
+export type Journey = {
+  id: string;
+  from: LatLng;
+  to: LatLng;
+  steps: JourneyStep[];
+  totalDurationS: number;
+  totalWalkM: number;
+  totalRideM: number;
+  boardings: number;
+  departAfterUtc: number;
+  arriveByUtc: number;
+  maxRequiredWalkSpeedMs: number;
+};
+
+export type JourneyPlanRequest = {
+  from: LatLng;
+  to: LatLng;
+  departAfterUtc?: number;
+  maxWalkSpeedMs?: number;
+  maxBoardings?: number;
+  walkRadiusM?: number;
+  excludeRouteIds?: string[];
+  vehicleKinds?: Array<'bus' | 'train' | 'tram' | 'metro' | 'other'>;
+};
+
+export type JourneyPlanResponse = {
+  journeys: Journey[];
+  considered: Array<{ routeId: string; reason: string }>;
+};
+
 // Health / status
 export type ServerStatus = 'normal' | 'saturated' | 'stopped';
 

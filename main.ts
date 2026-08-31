@@ -14,7 +14,8 @@ import {
   addBusReport, listBusReports, updateRouteStopRequest,
 } from './db.ts';
 import { seedRoutes } from './seed.ts';
-import type { Route, RouteEditProposal, GPSSample } from './types.ts';
+import type { Route, RouteEditProposal, GPSSample, JourneyPlanRequest } from './types.ts';
+import { planJourney } from './journey.ts';
 import { currentStatus, getStartedAt, getManualStatus, beginRequest, endRequest, setManualStatus, resetStartedAt, metricsSnapshot } from './status.ts';
 import { broadcastSample, broadcastTripEnded, handleConnection } from './ws.ts';
 
@@ -316,42 +317,52 @@ export function createApp(): Hono {
     return c.json({ id: rid }, 201);
   });
 
+  // ===== Journey planner =====
+  app.post('/api/journey-plan', async (c) => {
+    const body = await c.req.json() as JourneyPlanRequest;
+    if (!body.from || !body.to) return c.text('from and to required', 400);
+    const result = await planJourney(body);
+    return c.json(result);
+  });
+
   return app;
 }
 
-// Entry point
-const port = Number(Deno.env.get('PORT') ?? 8000);
+// Entry point — only runs when this file is executed directly
+if (import.meta.main) {
+  const port = Number(Deno.env.get('PORT') ?? 8000);
 
-// Initialize the store before serving so any startup-time failure
-// (e.g. no KV attached) becomes a clean log + fallback, not an
-// unhandled rejection that kills the server mid-flight.
-await initStore();
+  // Initialize the store before serving so any startup-time failure
+  // (e.g. no KV attached) becomes a clean log + fallback, not an
+  // unhandled rejection that kills the server mid-flight.
+  await initStore();
 
-// Seed DB on first run
-{
-  const routes = await listRoutes();
-  if (routes.length === 0) {
-    for (const r of seedRoutes) await putRoute(r);
-    console.log(`Seeded ${seedRoutes.length} routes`);
+  // Seed DB on first run
+  {
+    const routes = await listRoutes();
+    if (routes.length === 0) {
+      for (const r of seedRoutes) await putRoute(r);
+      console.log(`Seeded ${seedRoutes.length} routes`);
+    }
   }
+
+  const app = createApp();
+
+  const server = Deno.serve({ port, hostname: '0.0.0.0' }, (req) => {
+    const url = new URL(req.url);
+    if (url.pathname === '/ws' && req.headers.get('upgrade') === 'websocket') {
+      const { socket, response } = Deno.upgradeWebSocket(req);
+      handleConnection(socket);
+      return response;
+    }
+    return app.fetch(req);
+  });
+
+  // Expose server for hot reload / tests
+  (globalThis as unknown as { __portamiServer: Deno.HttpServer }).__portamiServer = server;
+
+  console.log(`portami-server listening on http://0.0.0.0:${port}`);
+  console.log(`  - REST: /api/*`);
+  console.log(`  - Health: /health`);
+  console.log(`  - WebSocket: /ws`);
 }
-
-const app = createApp();
-
-const server = Deno.serve({ port, hostname: '0.0.0.0' }, (req) => {
-  const url = new URL(req.url);
-  if (url.pathname === '/ws' && req.headers.get('upgrade') === 'websocket') {
-    const { socket, response } = Deno.upgradeWebSocket(req);
-    handleConnection(socket);
-    return response;
-  }
-  return app.fetch(req);
-});
-
-// Expose server for hot reload / tests
-(globalThis as unknown as { __portamiServer: Deno.HttpServer }).__portamiServer = server;
-
-console.log(`portami-server listening on http://0.0.0.0:${port}`);
-console.log(`  - REST: /api/*`);
-console.log(`  - Health: /health`);
-console.log(`  - WebSocket: /ws`);
