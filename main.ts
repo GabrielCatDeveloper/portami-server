@@ -5,6 +5,7 @@
 
 import { Hono } from 'hono';
 import {
+  initStore,
   listRoutes, getRoute, putRoute,
   createTrip, getTrip, updateTrip, listActiveTrips,
   listProposals, getProposal, putProposal, updateProposal,
@@ -228,16 +229,22 @@ export function createApp(): Hono {
 
 // Entry point
 const port = Number(Deno.env.get('PORT') ?? 8000);
-const app = createApp();
+
+// Initialize the store before serving so any startup-time failure
+// (e.g. no KV attached) becomes a clean log + fallback, not an
+// unhandled rejection that kills the server mid-flight.
+await initStore();
 
 // Seed DB on first run
-await (async () => {
+{
   const routes = await listRoutes();
   if (routes.length === 0) {
     for (const r of seedRoutes) await putRoute(r);
     console.log(`Seeded ${seedRoutes.length} routes`);
   }
-})();
+}
+
+const app = createApp();
 
 const server = Deno.serve({ port, hostname: '0.0.0.0' }, (req) => {
   const url = new URL(req.url);

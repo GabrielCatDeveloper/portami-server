@@ -1,6 +1,6 @@
 import { assertEquals, assertExists } from '@std/assert';
 import { createApp } from '../main.ts';
-import { resetStore, getStore } from '../db.ts';
+import { resetStore, initStore, getStore } from '../db.ts';
 import { resetStartedAt } from '../status.ts';
 
 async function setup() {
@@ -9,6 +9,8 @@ async function setup() {
   resetStore();
   // Reset the warmup timer so tests don't see 'stopped' for 10s
   resetStartedAt();
+  // Init the store before the app uses it
+  await initStore();
   // Verify the memory store is fresh
   const s = getStore();
   assertEquals(await s.listRoutes().then((r) => r.length), 0);
