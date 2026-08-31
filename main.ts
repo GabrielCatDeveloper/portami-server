@@ -10,6 +10,7 @@ import {
   createTrip, getTrip, updateTrip, listActiveTrips,
   listProposals, getProposal, putProposal, updateProposal,
   addDetour,
+  addIncident, listIncidents, resolveIncident,
 } from './db.ts';
 import { seedRoutes } from './seed.ts';
 import type { Route, RouteEditProposal, GPSSample } from './types.ts';
@@ -222,6 +223,48 @@ export function createApp(): Hono {
       reporter: body.reporter,
     });
     return c.body(null, 201);
+  });
+
+  // ===== Incidents =====
+  app.post('/api/incidents', async (c) => {
+    const body = await c.req.json() as {
+      routeId: string;
+      kind: 'cancellation' | 'delay' | 'diversion' | 'other';
+      reason: string;
+      reportedBy: string;
+      endsAt?: number;
+    };
+    const id = `i-${crypto.randomUUID().slice(0, 6)}`;
+    await addIncident({
+      id,
+      routeId: body.routeId,
+      kind: body.kind,
+      reason: body.reason,
+      reportedBy: body.reportedBy,
+      ts: Date.now(),
+      endsAt: body.endsAt,
+      resolved: false,
+    });
+    return c.json({ id }, 201);
+  });
+
+  app.get('/api/incidents', async (c) => {
+    const url = new URL(c.req.url);
+    const routeId = url.searchParams.get('routeId') ?? undefined;
+    const incidents = await listIncidents(routeId);
+    // Filter out auto-expired and resolved
+    const now = Date.now();
+    const visible = incidents.filter((i) =>
+      !i.resolved && (i.endsAt === undefined || i.endsAt > now)
+    );
+    return c.json({ incidents: visible });
+  });
+
+  app.post('/api/incidents/:id/resolve', async (c) => {
+    const id = c.req.param('id');
+    const body = await c.req.json().catch(() => ({})) as { by?: string };
+    await resolveIncident(id, body.by ?? 'unknown');
+    return c.json({ ok: true });
   });
 
   return app;

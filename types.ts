@@ -10,6 +10,13 @@ export type Stop = {
   lng: number;
 };
 
+export type Schedule = {
+  daysOfWeek: number[]; // [0..6]
+  intervals: Array<{ start: string; end: string }>; // "HH:MM"
+};
+
+export type VehicleKind = 'bus' | 'train' | 'tram' | 'metro' | 'other';
+
 export type Route = {
   id: string;
   name: string;
@@ -19,7 +26,24 @@ export type Route = {
   version: number;
   active: boolean;
   createdAt?: number;
-  vehicleKind?: 'bus' | 'train' | 'tram' | 'metro' | 'other';
+  vehicleKind?: VehicleKind;
+  schedules?: Schedule[];
+  operator?: string;
+  direction?: string;
+};
+
+export type IncidentKind = 'cancellation' | 'delay' | 'diversion' | 'other';
+export type Incident = {
+  id: string;
+  routeId: string;
+  kind: IncidentKind;
+  reason: string;
+  reportedBy: string;
+  ts: number;
+  endsAt?: number;
+  resolved: boolean;
+  resolvedBy?: string;
+  resolvedAt?: number;
 };
 
 export type GPSSample = {

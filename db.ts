@@ -14,7 +14,7 @@
 // All subsequent calls go through `getStore()`, which is sync once
 // `initStore()` has resolved.
 
-import type { Route, RouteEditProposal, Trip, Detour } from './types.ts';
+import type { Route, RouteEditProposal, Trip, Detour, Incident } from './types.ts';
 
 export type Store = {
   listRoutes(): Promise<Route[]>;
@@ -32,6 +32,10 @@ export type Store = {
   updateProposal(id: string, patch: Partial<RouteEditProposal>): Promise<RouteEditProposal | null>;
 
   addDetour(d: Detour): Promise<void>;
+
+  addIncident(incident: Incident): Promise<void>;
+  listIncidents(routeId?: string): Promise<Incident[]>;
+  resolveIncident(id: string, by: string): Promise<void>;
 };
 
 // ===== Deno KV backend =====
@@ -101,6 +105,28 @@ class KvStore implements Store {
   async addDetour(d: Detour) {
     await this.kv.set(['detour', d.id], d);
   }
+
+  async addIncident(incident: Incident) {
+    await this.kv.atomic()
+      .set(['incident', incident.id], incident)
+      .set(['incident_by_route', incident.routeId, incident.id], incident)
+      .commit();
+  }
+  async listIncidents(routeId?: string): Promise<Incident[]> {
+    const out: Incident[] = [];
+    const prefix = routeId ? ['incident_by_route', routeId] : ['incident'];
+    for await (const e of this.kv.list<Incident>({ prefix })) out.push(e.value);
+    return out;
+  }
+  async resolveIncident(id: string, by: string) {
+    const cur = await this.kv.get<Incident>(['incident', id]);
+    if (!cur.value) return;
+    const next = { ...cur.value, resolved: true, resolvedBy: by, resolvedAt: Date.now() };
+    await this.kv.atomic()
+      .set(['incident', id], next)
+      .set(['incident_by_route', next.routeId, id], next)
+      .commit();
+  }
 }
 
 // ===== In-memory backend =====
@@ -111,6 +137,8 @@ class MemoryStore implements Store {
   private proposals = new Map<string, RouteEditProposal>();
   private proposalsByRoute = new Map<string, Set<string>>();
   private detours = new Map<string, Detour>();
+  private incidents = new Map<string, Incident>();
+  private incidentsByRoute = new Map<string, Set<string>>();
 
   async listRoutes(): Promise<Route[]> {
     return [...this.routes.values()];
@@ -166,6 +194,30 @@ class MemoryStore implements Store {
 
   async addDetour(d: Detour): Promise<void> {
     this.detours.set(d.id, d);
+  }
+
+  async addIncident(incident: Incident): Promise<void> {
+    this.incidents.set(incident.id, incident);
+    if (!this.incidentsByRoute.has(incident.routeId)) {
+      this.incidentsByRoute.set(incident.routeId, new Set());
+    }
+    this.incidentsByRoute.get(incident.routeId)!.add(incident.id);
+  }
+  async listIncidents(routeId?: string): Promise<Incident[]> {
+    const all = routeId
+      ? (this.incidentsByRoute.get(routeId) ?? new Set())
+      : new Set(this.incidents.keys());
+    return [...all].map((id) => this.incidents.get(id)!).filter(Boolean);
+  }
+  async resolveIncident(id: string, by: string): Promise<void> {
+    const cur = this.incidents.get(id);
+    if (!cur) return;
+    this.incidents.set(id, {
+      ...cur,
+      resolved: true,
+      resolvedBy: by,
+      resolvedAt: Date.now(),
+    });
   }
 }
 
@@ -249,3 +301,7 @@ export const updateProposal = (id: string, patch: Partial<RouteEditProposal>) =>
   getStore().updateProposal(id, patch);
 
 export const addDetour = (d: Detour) => getStore().addDetour(d);
+
+export const addIncident = (i: Incident) => getStore().addIncident(i);
+export const listIncidents = (routeId?: string) => getStore().listIncidents(routeId);
+export const resolveIncident = (id: string, by: string) => getStore().resolveIncident(id, by);
