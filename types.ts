@@ -81,6 +81,7 @@ export type Trip = {
   startedAt: number;
   endedAt?: number;
   anonId: string;
+  ownerPubKey: string; // pubkey that started and owns this trip
   lastSample?: GPSSample;
 };
 
@@ -124,24 +125,24 @@ export type Detour = {
 
 export type JourneyStep =
   | {
-      kind: 'walk';
-      from: LatLng;
-      to: LatLng;
-      distanceM: number;
-      durationS: number;
-    }
+    kind: 'walk';
+    from: LatLng;
+    to: LatLng;
+    distanceM: number;
+    durationS: number;
+  }
   | {
-      kind: 'ride';
-      routeId: string;
-      routeName: string;
-      vehicleKind?: 'bus' | 'train' | 'tram' | 'metro' | 'other';
-      fromStopId: string;
-      fromStopName: string;
-      toStopId: string;
-      toStopName: string;
-      rideDistanceM: number;
-      nextDepartureUtc?: number;
-    };
+    kind: 'ride';
+    routeId: string;
+    routeName: string;
+    vehicleKind?: 'bus' | 'train' | 'tram' | 'metro' | 'other';
+    fromStopId: string;
+    fromStopName: string;
+    toStopId: string;
+    toStopName: string;
+    rideDistanceM: number;
+    nextDepartureUtc?: number;
+  };
 
 export type Journey = {
   id: string;

@@ -14,16 +14,19 @@ import type {
   LatLng,
   Route,
   Schedule,
-  VehicleKind,
 } from './types.ts';
 import { listRoutes } from './db.ts';
-import { distanceToPolyline, haversine, polylineLength } from './geo/distance.ts';
+import {
+  distanceToPolyline,
+  haversine,
+  polylineLength,
+} from './geo/distance.ts';
 
 const DEFAULTS = {
   walkRadiusM: 600,
-  maxWalkSpeedMs: 1.4,   // ~5 km/h, slow stroll
+  maxWalkSpeedMs: 1.4, // ~5 km/h, slow stroll
   maxBoardings: 3,
-  walkSpeedMs: 1.3,       // for "comfortable" walking time in plans
+  walkSpeedMs: 1.3, // for "comfortable" walking time in plans
   maxResults: 8,
 };
 
@@ -69,7 +72,7 @@ type GraphNode = {
 type Edge = {
   from: GraphNode;
   to: GraphNode;
-  cost: number;       // seconds
+  cost: number; // seconds
   walkSpeedMs: number; // 0 for ride edges
   step: JourneyStep;
 };
@@ -92,21 +95,30 @@ function buildCandidateStops(
   return out.sort((a, b) => a.distanceM - b.distanceM);
 }
 
-function stopsBetween(route: Route, fromIdx: number, toIdx: number): { distanceM: number; stops: number } {
+function stopsBetween(
+  route: Route,
+  fromIdx: number,
+  toIdx: number,
+): { distanceM: number; stops: number } {
   if (fromIdx >= toIdx) return { distanceM: 0, stops: 0 };
   let distanceM = 0;
   for (let i = fromIdx; i < toIdx; i++) {
     const a = route.polyline[i];
     const b = route.polyline[i + 1];
-    if (a && b) distanceM += haversine(
-      { lat: a[0], lng: a[1] },
-      { lat: b[0], lng: b[1] },
-    );
+    if (a && b) {
+      distanceM += haversine(
+        { lat: a[0], lng: a[1] },
+        { lat: b[0], lng: b[1] },
+      );
+    }
   }
   return { distanceM, stops: toIdx - fromIdx };
 }
 
-function nextDepartureAfter(route: Route, fromStopId: string, afterUtc: number): number | undefined {
+function nextDepartureAfter(
+  route: Route,
+  afterUtc: number,
+): number | undefined {
   // Route has no schedule → available at any time
   if (!route.schedules || route.schedules.length === 0) return afterUtc;
   // Find the earliest schedule interval that starts at/after afterUtc
@@ -118,12 +130,17 @@ function nextDepartureAfter(route: Route, fromStopId: string, afterUtc: number):
       if (!isActiveAt(sched, probe)) continue;
       // For simplicity, assume the next departure aligns with the start of the
       // first interval on/after `probe`. We don't yet model per-stop dwell time.
-      const [sh, sm] = (sched.intervals[0]?.start ?? '00:00').split(':').map(Number);
+      const [sh, sm] = (sched.intervals[0]?.start ?? '00:00').split(':').map(
+        Number,
+      );
       const candidate = new Date(Date.UTC(
         probe.getUTCFullYear(),
         probe.getUTCMonth(),
         probe.getUTCDate() + dayOffset,
-        sh, sm, 0, 0,
+        sh,
+        sm,
+        0,
+        0,
       ));
       if (candidate.getTime() >= afterUtc) {
         return candidate.getTime();
@@ -133,21 +150,35 @@ function nextDepartureAfter(route: Route, fromStopId: string, afterUtc: number):
   return undefined;
 }
 
-export async function planJourney(req: JourneyPlanRequest): Promise<JourneyPlanResponse> {
+export async function planJourney(
+  req: JourneyPlanRequest,
+): Promise<JourneyPlanResponse> {
   const cfg = { ...DEFAULTS, ...req };
   const allRoutes = await listRoutes();
   const now = new Date();
   const departAfterUtc = cfg.departAfterUtc ?? now.getTime();
-  const fromCandidates = buildCandidateStops(allRoutes, cfg.from, cfg.walkRadiusM);
+  const fromCandidates = buildCandidateStops(
+    allRoutes,
+    cfg.from,
+    cfg.walkRadiusM,
+  );
   const toCandidates = buildCandidateStops(allRoutes, cfg.to, cfg.walkRadiusM);
 
   if (fromCandidates.length === 0 || toCandidates.length === 0) {
-    return { journeys: [], considered: allRoutes.map((r) => ({ routeId: r.id, reason: 'No stop within walk radius' })) };
+    return {
+      journeys: [],
+      considered: allRoutes.map((r) => ({
+        routeId: r.id,
+        reason: 'No stop within walk radius',
+      })),
+    };
   }
 
   // Filter by vehicle
   const routes = cfg.vehicleKinds?.length
-    ? allRoutes.filter((r) => r.vehicleKind && cfg.vehicleKinds!.includes(r.vehicleKind))
+    ? allRoutes.filter((r) =>
+      r.vehicleKind && cfg.vehicleKinds!.includes(r.vehicleKind)
+    )
     : allRoutes;
   if (cfg.excludeRouteIds?.length) {
     for (const id of cfg.excludeRouteIds) {
@@ -180,11 +211,16 @@ export async function planJourney(req: JourneyPlanRequest): Promise<JourneyPlanR
     path: [{
       kind: 'walk',
       from: cfg.from,
-      to: { lat: c.route.stops[c.stopIndex].lat, lng: c.route.stops[c.stopIndex].lng },
+      to: {
+        lat: c.route.stops[c.stopIndex].lat,
+        lng: c.route.stops[c.stopIndex].lng,
+      },
       distanceM: c.distanceM,
       durationS: c.distanceM / DEFAULTS.walkSpeedMs,
     }],
-    maxWalkSpeed: c.distanceM > 0 ? c.distanceM / (c.distanceM / DEFAULTS.walkSpeedMs) : 0,
+    maxWalkSpeed: c.distanceM > 0
+      ? c.distanceM / (c.distanceM / DEFAULTS.walkSpeedMs)
+      : 0,
   }));
   const destinations: DestNode[] = toCandidates.slice(0, 8).map((c) => ({
     id: `${c.route.id}:${c.route.stops[c.stopIndex].id}:0`,
@@ -279,7 +315,10 @@ export async function planJourney(req: JourneyPlanRequest): Promise<JourneyPlanR
           const toStop = r.stops[toIdx];
           const seg = stopsBetween(r, stopIdx, toIdx);
           if (seg.stops === 0) continue;
-          const nextDep = nextDepartureAfter(r, r.stops[stopIdx].id, node.arrivalUtc);
+          const nextDep = nextDepartureAfter(
+            r,
+            node.arrivalUtc,
+          );
           if (nextDep === undefined) continue;
           const arriveNext = nextDep + (seg.distanceM / 11) * 1000; // ~40 km/h
           const newBoardings = currentBoardings + 1;
@@ -400,9 +439,13 @@ export async function planJourney(req: JourneyPlanRequest): Promise<JourneyPlanR
   });
 
   // Flag considered routes for the UI
-  for (const r of activeRoutes) considered.push({ routeId: r.id, reason: 'ok' });
+  for (const r of activeRoutes) {
+    considered.push({ routeId: r.id, reason: 'ok' });
+  }
   for (const r of allRoutes) {
-    if (!activeRoutes.includes(r)) considered.push({ routeId: r.id, reason: 'No hay servicio a esa hora' });
+    if (!activeRoutes.includes(r)) {
+      considered.push({ routeId: r.id, reason: 'No hay servicio a esa hora' });
+    }
   }
 
   return {

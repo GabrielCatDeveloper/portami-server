@@ -20,7 +20,9 @@ type StatusConfig = {
 };
 
 const cfg: StatusConfig = {
-  saturationInFlight: Number(Deno.env.get('PORTAMI_SATURATION_INFLIGHT') ?? 200),
+  saturationInFlight: Number(
+    Deno.env.get('PORTAMI_SATURATION_INFLIGHT') ?? 200,
+  ),
   saturationP95Ms: Number(Deno.env.get('PORTAMI_SATURATION_P95') ?? 1500),
 };
 

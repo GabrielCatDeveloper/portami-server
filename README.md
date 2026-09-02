@@ -13,7 +13,7 @@ GET    /health                                # estado del servidor
 GET    /api/routes                            # todas
 GET    /api/routes/nearby?lat=&lng=           # filtradas por zona
 GET    /api/routes/:id
-POST   /api/routes
+POST   /api/routes                            # requiere sobre firmado
 GET    /api/routes/:id/proposals
 POST   /api/routes/:id/proposals
 POST   /api/proposals/:id/votes
@@ -25,7 +25,7 @@ GET    /api/routes/:id/active-buses            # buses activos en esta ruta
 GET    /api/active-buses                       # todos los buses activos
 POST   /api/detours
 
-WS     /ws                                     # push de samples GPS por tripId
+WS     /ws                                     # requiere `auth` firmado antes de suscribirse
 
 POST   /admin/status/:s                        # normal | saturated | stopped
 POST   /admin/restart-marker                   # marca el servidor como recién arrancado
@@ -33,11 +33,11 @@ POST   /admin/restart-marker                   # marca el servidor como recién 
 
 ## Estados del servidor
 
-| Estado      | Significado                                              | Comportamiento de la app               |
-| ----------- | -------------------------------------------------------- | --------------------------------------- |
-| `normal`    | Saludable, responde rápido                                | Todas las llamadas van al servidor      |
-| `saturated` | Sobrecargado (in-flight > umbral o p95 > 1500 ms)         | Backoff: reintenta con espera           |
-| `stopped`   | Recién arrancado o degradado: solo lectura / caído          | Reintenta durante ~5 min, luego offline |
+| Estado      | Significado                                        | Comportamiento de la app                |
+| ----------- | -------------------------------------------------- | --------------------------------------- |
+| `normal`    | Saludable, responde rápido                         | Todas las llamadas van al servidor      |
+| `saturated` | Sobrecargado (in-flight > umbral o p95 > 1500 ms)  | Backoff: reintenta con espera           |
+| `stopped`   | Recién arrancado o degradado: solo lectura / caído | Reintenta durante ~5 min, luego offline |
 
 Cuando el server lleva más de unos minutos `stopped`, la app entra en **modo offline** (usa los mocks locales con IndexedDB).
 
@@ -46,21 +46,26 @@ Cuando el server lleva más de unos minutos `stopped`, la app entra en **modo of
 Requisitos: [Deno 2.x](https://deno.com).
 
 ```bash
-deno task start               # http://localhost:8000 (intenta KV, fallback a memoria)
+deno task start               # http://localhost:8000 (usa KV o memoria explícita)
 deno task dev                 # con --watch
 deno task test                # tests
 ```
 
 Variables de entorno:
 
-| Var                          | Default            | Significado                          |
-| ---------------------------- | ------------------ | ------------------------------------ |
-| `PORT`                       | `8000`             | Puerto HTTP                          |
-| `PORTAMI_STORE`              | auto              | `kv` / `memory`. `auto` prueba KV primero y hace fallback a memoria si no está disponible. |
-| `PORTAMI_KV_PATH`            | `./data/portami.db` | Path de la DB Deno KV (solo si KV está disponible) |
-| `PORTAMI_SATURATION_INFLIGHT`| `200`              | Umbral para marcar saturated         |
-| `PORTAMI_SATURATION_P95`     | `1500`             | Umbral de latencia p95 (ms)          |
-| `PORTAMI_WARMUP_MS`          | `10000`            | Periodo de gracia al arrancar durante el que `/health` reporta `stopped` |
+| Var                           | Default             | Significado                                                                            |
+| ----------------------------- | ------------------- | -------------------------------------------------------------------------------------- |
+| `PORT`                        | `8000`              | Puerto HTTP                                                                            |
+| `PORTAMI_STORE`               | auto                | `kv` / `memory`. En producción, KV debe estar disponible; `memory` debe ser explícito. |
+| `PORTAMI_KV_PATH`             | `./data/portami.db` | Path de la DB Deno KV (solo si KV está disponible)                                     |
+| `PORTAMI_SATURATION_INFLIGHT` | `200`               | Umbral para marcar saturated                                                           |
+| `PORTAMI_SATURATION_P95`      | `1500`              | Umbral de latencia p95 (ms)                                                            |
+| `PORTAMI_WARMUP_MS`           | `10000`             | Periodo de gracia al arrancar durante el que `/health` reporta `stopped`               |
+| `ADMIN_TOKEN`                 | —                   | Token obligatorio para `/admin/status/:s` y `/admin/restart-marker`                    |
+
+## Contrato de mutaciones
+
+Todos los `POST`, `PUT` y `DELETE` requieren un sobre `{pub, nonce, ts, body, sig}` firmado con Ed25519. El body se firma como `pub|nonce|ts|canonicalJSON(body)`. El servidor exige además los headers `X-Portami-Pub`, `X-Portami-Nonce`, `X-Portami-Ts` y `X-Portami-Sig`, valida timestamp de 30 segundos y evita replay por nonce durante la ventana. Las consultas `GET` siguen siendo públicas.
 
 ## Estructura
 
@@ -70,6 +75,7 @@ Variables de entorno:
 ├── README.md              # este archivo
 ├── deno.json              # tasks + imports
 ├── main.ts                # entrypoint: Hono app + seed
+├── auth.ts                # verificación de sobres Ed25519
 ├── types.ts               # tipos compartidos con la app
 ├── status.ts              # máquina de estados del servidor
 ├── db.ts                  # Store interface + KvStore + MemoryStore
@@ -77,7 +83,8 @@ Variables de entorno:
 ├── ws.ts                  # suscripciones WebSocket para live tracking
 ├── tests/
 │   ├── api.test.ts        # tests de endpoints REST
-│   └── memory-store.test.ts
+│   ├── memory-store.test.ts
+│   └── ws.test.ts
 └── data/                  # SQLite-equivalente (KV), gitignored
 ```
 
@@ -88,7 +95,7 @@ Variables de entorno:
 - **`KvStore`** — usa Deno KV. Persiste entre reinicios. En Deno Deploy requiere **adjuntar manualmente una base de datos KV** en el dashboard del proyecto (Settings → KV → Create new database → enlazarla al proyecto).
 - **`MemoryStore`** — todo en RAM. Funciona **siempre**, sin configuración. Pierde los datos al reiniciar el proceso.
 
-El factory `getStore()` intenta KV primero. Si `Deno.openKv()` lanza (porque no hay KV attached en Deno Deploy, por ejemplo), loguea un warning y hace fallback transparente a memoria.
+El factory `getStore()` intenta KV primero. En un entorno de producción, si `Deno.openKv()` lanza (porque no hay KV attached en Deno Deploy, por ejemplo), el arranque falla en lugar de cambiar silenciosamente a memoria.
 
 ```bash
 # Default: intenta KV, fallback a memoria
@@ -97,19 +104,20 @@ deno task start
 # Forzar memoria explícitamente
 PORTAMI_STORE=memory deno task start
 
-# Forzar KV (falla si no hay)
+# Forzar KV (requiere KV operativo)
 PORTAMI_STORE=kv deno task start
 ```
 
 **Recomendación para Deno Deploy**:
-1. Empieza sin KV (la app funciona con la advertencia).
+
+1. Configura una KV adjunta antes de desplegar en producción.
 2. Cuando necesites persistencia entre reinicios, adjunta una KV en el dashboard.
 
 ## Despliegue en Deno Deploy
 
 1. **Crear proyecto**: en https://dash.deno.com → New Project → elige este repo (`portami-server`) y la rama `main`.
 2. **Entry point**: `main.ts` (lo detecta solo).
-3. **Modo KV**: por defecto, el servidor intenta abrir KV. En Deno Deploy esto **falla si no hay KV attached** — la app sigue funcionando porque cae a memoria.
+3. **Modo KV**: por defecto, el servidor intenta abrir KV. En Deno Deploy, si no hay KV adjunta, el arranque falla en lugar de cambiar silenciosamente a memoria.
 4. **Adjuntar KV** (opcional, para persistencia):
    - Dashboard del proyecto → **Settings → KV Databases**.
    - "Create new database", nómbrala `portami-kv`.

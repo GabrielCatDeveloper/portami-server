@@ -1,13 +1,15 @@
 // Server-side geographic helpers (mirror of src/geo/distance.ts in the app).
 
-export function haversine(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+export function haversine(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
   const R = 6371000;
   const dLat = ((b.lat - a.lat) * Math.PI) / 180;
   const dLng = ((b.lng - a.lng) * Math.PI) / 180;
   const lat1 = (a.lat * Math.PI) / 180;
   const lat2 = (b.lat * Math.PI) / 180;
-  const h =
-    Math.sin(dLat / 2) ** 2 +
+  const h = Math.sin(dLat / 2) ** 2 +
     Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
@@ -21,9 +23,11 @@ export function distanceToPolyline(
     const a = { lat: polyline[i - 1][0], lng: polyline[i - 1][1] };
     const b = { lat: polyline[i][0], lng: polyline[i][1] };
     const ax = 0, ay = 0;
-    const bx = (b.lng - a.lng) * Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180) * 111320;
+    const bx = (b.lng - a.lng) *
+      Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180) * 111320;
     const by = (b.lat - a.lat) * 110540;
-    const px = (point.lng - a.lng) * Math.cos(((a.lat + point.lat) / 2) * Math.PI / 180) * 111320;
+    const px = (point.lng - a.lng) *
+      Math.cos(((a.lat + point.lat) / 2) * Math.PI / 180) * 111320;
     const py = (point.lat - a.lat) * 110540;
     const lenSq = bx * bx + by * by;
     if (lenSq === 0) {
